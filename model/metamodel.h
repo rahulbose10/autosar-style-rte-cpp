@@ -175,4 +175,66 @@ inline const std::string& interface_name(const PortInterface& pi) {
     return std::visit([](const auto& i) -> const std::string& { return i.name; }, pi);
 }
 
+
+// Ports
+//
+// A port is one connection point on a component. P-ports offer something
+// (send data, serve calls). R-ports need something (receive data, make calls).
+enum class PortKind {
+    Provided,  // P-port
+    Required,  // R-port
+};
+
+// The queue length for one queued data element, on one R-port.
+// It lives on the receiving port, not on the data element, because every
+// receiver has its own queue and may want a different length.
+struct QueueSpec {
+    DataElementId data_element;
+    std::uint32_t length = 1;
+};
+
+struct Port {
+    PortId id;
+    std::string name;
+    PortKind kind = PortKind::Required;
+    InterfaceId port_interface;
+
+    // Only meaningful on an R-port, and only for data elements whose
+    // is_queued is true. The validator in BUILD 3 checks both.
+    std::vector<QueueSpec> queue_specs;
+};
+
+// Access points
+//
+// An access point records that a runnable uses a port in a particular way.
+// The generator only creates Rte_Write, Rte_Read and Rte_Call functions for
+// access points that exist.
+enum class AccessRole {
+    Send,        // Rte_Write on a P-port data element
+    Receive,     // Rte_Read or Rte_Receive on an R-port data element
+    ServerCall,  // Rte_Call on an R-port operation
+};
+
+// What the access point touches: a data element on a port, or an operation
+// on a port.
+struct DataTarget {
+    PortId port;
+    DataElementId data_element;
+};
+
+struct OperationTarget {
+    PortId port;
+    OperationId operation;
+};
+
+using AccessTarget = std::variant<DataTarget, OperationTarget>;
+
+// Rule (checked by the validator in BUILD 3, not here):
+//   Send and Receive must use a DataTarget.
+//   ServerCall must use an OperationTarget.
+struct AccessPoint {
+    AccessRole role = AccessRole::Receive;
+    AccessTarget target;
+};
+
 }  // namespace rte::model
