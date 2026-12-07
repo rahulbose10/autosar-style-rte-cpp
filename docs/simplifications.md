@@ -15,3 +15,11 @@ generator simpler, and no example in this project needs per-port init values.
 
 Struct types contain primitive fields only: no nested structs, no arrays.
 One flat struct is enough to show torn reads and how exclusive areas fix them.
+
+## Exclusive areas: "can enter" only
+
+AUTOSAR lets a runnable use an exclusive area in two ways. With "can enter",
+the runnable calls Rte_Enter and Rte_Exit itself around the critical code.
+With "runs inside", the RTE holds the lock for the whole runnable. Only
+"can enter" is modelled here. It is the one that makes the locking visible in
+the code, which is the point of the torn read demo.

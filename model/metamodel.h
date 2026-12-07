@@ -237,4 +237,66 @@ struct AccessPoint {
     AccessTarget target;
 };
 
+
+// Exclusive areas
+//
+// A named lock inside one component. A runnable takes it with Rte_Enter and
+// releases it with Rte_Exit, so two runnables never touch the same data at
+// the same time. In BUILD 6 each exclusive area is mapped to an OS resource.
+struct ExclusiveArea {
+    ExclusiveAreaId id;
+    std::string name;
+};
+
+// Runnables
+//
+// A runnable is one C function inside a component. It never starts itself;
+// an RTE event starts it.
+struct Runnable {
+    RunnableId id;
+    std::string name;
+    std::string symbol;  // the C function name, for example SpeedSensor_SampleSpeed
+
+    // false: the RTE must never run two copies of this runnable at once.
+    // The validator in BUILD 3 checks that the mapping respects this.
+    bool can_be_invoked_concurrently = false;
+
+    std::vector<AccessPoint> access_points;
+
+    // Exclusive areas this runnable may enter with Rte_Enter / Rte_Exit.
+    // See docs/simplifications.md: only "can enter" is modelled.
+    std::vector<ExclusiveAreaId> exclusive_areas;
+};
+
+// RTE events
+//
+// An event says when a runnable starts. Each kind carries only what it needs.
+// SwcModeSwitchEvent is not here yet; it is added in BUILD 16 together with
+// mode declaration groups.
+struct TimingEvent {
+    double period_s = 0.0;  // seconds, as in ARXML. The validator rejects <= 0.
+};
+
+struct DataReceivedEvent {
+    PortId port;  // an R-port
+    DataElementId data_element;
+};
+
+struct OperationInvokedEvent {
+    PortId port;  // a P-port: this runnable is the server for the operation
+    OperationId operation;
+};
+
+struct InitEvent {};  // runs once at startup, carries no data
+
+using EventKind = std::variant<TimingEvent, DataReceivedEvent,
+                               OperationInvokedEvent, InitEvent>;
+
+struct RteEvent {
+    EventId id;
+    std::string name;
+    RunnableId runnable;  // the runnable this event starts
+    EventKind kind;
+};
+
 }  // namespace rte::model
