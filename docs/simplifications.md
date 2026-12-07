@@ -32,3 +32,10 @@ instances, so the same type can appear twice, for example a left and a right
 wheel speed sensor. Here every component type exists exactly once, so
 connectors and the mapping refer to component types directly. No example in
 this project needs two instances of the same type.
+
+## Alarms count milliseconds, not counter ticks
+
+In AUTOSAR OS an alarm is attached to a counter and its cycle and offset are
+counted in that counter's ticks. Here there is one implicit 1 ms counter, so
+alarms store their cycle and offset directly in milliseconds. Every period in
+this project is a whole number of milliseconds, so nothing is lost.

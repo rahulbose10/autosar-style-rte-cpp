@@ -354,4 +354,79 @@ const T* find_by_id(const std::vector<T>& items, IdType id) {
     return nullptr;
 }
 
+
+// Mapping
+//
+// Everything above describes what the software is. The mapping says where
+// and when it runs: which ECU, which OS task, which alarm, which lock.
+
+struct Ecu {
+    EcuId id;
+    std::string name;
+};
+
+struct ComponentToEcu {
+    ComponentTypeId component;
+    EcuId ecu;
+};
+
+// OS tasks
+//
+// A task has a priority but no period. Something else (an alarm) activates
+// it. This matches AUTOSAR OS, where timing belongs to whatever activates
+// the task, not to the task itself.
+enum class TaskType {
+    Basic,     // runs to the end, cannot wait
+    Extended,  // can block in WaitEvent until an OS event is set
+};
+
+struct Task {
+    TaskId id;
+    std::string name;
+    std::uint32_t priority = 0;  // higher number = higher priority, as in OSEK
+    TaskType type = TaskType::Basic;
+};
+
+// An alarm activates one task, first after offset_ms, then every cycle_ms.
+// Units are whole milliseconds. See docs/simplifications.md.
+// cycle_ms = 0 means "fire once" (OSEK meaning). The validator compares
+// cycle_ms with the TimingEvent period after converting seconds to ms.
+struct Alarm {
+    AlarmId id;
+    std::string name;
+    TaskId task;
+    std::uint32_t cycle_ms = 0;
+    std::uint32_t offset_ms = 0;
+};
+
+// An OS resource is the lock an exclusive area becomes. Its ceiling priority
+// is not stored: BUILD 6 computes it from the tasks that use it.
+struct Resource {
+    ResourceId id;
+    std::string name;
+};
+
+struct ExclusiveAreaToResource {
+    ExclusiveAreaId exclusive_area;
+    ResourceId resource;
+};
+
+// One RTE event placed into one task. When the task runs, it handles its
+// events in position order, 0 first.
+struct EventToTask {
+    EventId event;
+    TaskId task;
+    std::uint32_t position = 0;
+};
+
+struct Mapping {
+    std::vector<Ecu> ecus;
+    std::vector<ComponentToEcu> component_to_ecu;
+    std::vector<Task> tasks;
+    std::vector<Alarm> alarms;
+    std::vector<Resource> resources;
+    std::vector<ExclusiveAreaToResource> exclusive_area_to_resource;
+    std::vector<EventToTask> event_to_task;
+};
+
 }  // namespace rte::model
