@@ -107,4 +107,72 @@ struct InitValue {
     std::vector<ScalarValue> values;
 };
 
+// Sender-receiver interface
+//
+// Carries data. A data element is one named value that a sender writes and
+// a receiver reads, for example VehicleSpeed.
+struct DataElement {
+    DataElementId id;
+    std::string name;
+    DataType type;
+    bool is_queued = false;  // false: last value wins. true: values wait in a queue.
+    InitValue init;
+};
+
+struct SenderReceiverInterface {
+    InterfaceId id;
+    std::string name;
+    std::vector<DataElement> data_elements;
+};
+
+// Client-server interface
+//
+// Makes calls. An operation is one function a client can call on a server,
+// for example Add(a, b, result).
+enum class ArgumentDirection {
+    In,     // client -> server
+    Out,    // server -> client
+    InOut,  // both ways
+};
+
+struct Argument {
+    std::string name;
+    DataType type;
+    ArgumentDirection direction = ArgumentDirection::In;
+};
+
+// An application error is a named failure the server may report, such as
+// E_OVERFLOW. AUTOSAR reserves 0 for E_OK, so real codes are 1 to 63.
+// The validator in BUILD 3 checks that range.
+struct ApplicationError {
+    std::string name;
+    std::uint8_t code = 0;
+};
+
+struct Operation {
+    OperationId id;
+    std::string name;
+    std::vector<Argument> arguments;
+    std::vector<ApplicationError> possible_errors;
+};
+
+struct ClientServerInterface {
+    InterfaceId id;
+    std::string name;
+    std::vector<Operation> operations;
+};
+
+// A port interface is exactly one of the two kinds.
+using PortInterface = std::variant<SenderReceiverInterface, ClientServerInterface>;
+
+// Both kinds have an id and a name, so these helpers work on either one
+// without the caller checking which kind it is.
+inline InterfaceId interface_id(const PortInterface& pi) {
+    return std::visit([](const auto& i) { return i.id; }, pi);
+}
+
+inline const std::string& interface_name(const PortInterface& pi) {
+    return std::visit([](const auto& i) -> const std::string& { return i.name; }, pi);
+}
+
 }  // namespace rte::model
