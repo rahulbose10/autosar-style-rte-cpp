@@ -299,4 +299,59 @@ struct RteEvent {
     EventKind kind;
 };
 
+
+// Component types
+enum class ComponentKind {
+    Application,     // pure software logic
+    SensorActuator,  // talks to hardware (Linux stands in for it here)
+};
+
+// Ownership decision:
+// A component type owns its ports, runnables, events and exclusive areas,
+// stored by value inside it. This mirrors ARXML, where they are nested inside
+// the component, so the parser in BUILD 2 is a straight mapping.
+// Ids are still unique across the whole model (rule 2 above), so an id alone
+// names one object. An id's value is NOT a vector index; lookup is a linear
+// search, which is fine for models with tens of objects.
+struct ComponentType {
+    ComponentTypeId id;
+    std::string name;
+    ComponentKind kind = ComponentKind::Application;
+    std::vector<Port> ports;
+    std::vector<Runnable> runnables;
+    std::vector<RteEvent> events;
+    std::vector<ExclusiveArea> exclusive_areas;
+};
+
+// Connectors
+//
+// A connector wires a P-port on one component to an R-port on another.
+// Simplification: each component type exists exactly once in the system, so
+// connectors point at component types directly. See docs/simplifications.md.
+struct PortRef {
+    ComponentTypeId component;
+    PortId port;
+};
+
+struct Connector {
+    std::string name;
+    PortRef provider;   // must be a P-port
+    PortRef requester;  // must be an R-port
+};
+
+// Lookup
+//
+// Finds the object with the given id in a list, or returns nullptr.
+// Works for any list of objects that have an `id` field. Because ids are
+// strong types, searching a list of ports with a RunnableId does not compile.
+template <typename T, typename IdType>
+const T* find_by_id(const std::vector<T>& items, IdType id) {
+    for (const T& item : items) {
+        if (item.id == id) {
+            return &item;
+        }
+    }
+    return nullptr;
+}
+
 }  // namespace rte::model

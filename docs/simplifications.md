@@ -23,3 +23,12 @@ the runnable calls Rte_Enter and Rte_Exit itself around the critical code.
 With "runs inside", the RTE holds the lock for the whole runnable. Only
 "can enter" is modelled here. It is the one that makes the locking visible in
 the code, which is the point of the torn read demo.
+
+## One instance per component type
+
+In AUTOSAR a component type is a blueprint, and the system contains
+prototypes (instances) of it. Connectors and ECU mapping refer to those
+instances, so the same type can appear twice, for example a left and a right
+wheel speed sensor. Here every component type exists exactly once, so
+connectors and the mapping refer to component types directly. No example in
+this project needs two instances of the same type.
