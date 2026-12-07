@@ -429,4 +429,31 @@ struct Mapping {
     std::vector<EventToTask> event_to_task;
 };
 
+
+// System model
+//
+// The one object that owns everything. The parser (BUILD 2) fills it, the
+// validator (BUILD 3) checks it, the generator (BUILD 4) reads it.
+// Everything is stored by value, so copying a SystemModel gives a fully
+// independent copy. Tests rely on this: copy a good model, break one thing,
+// and check the validator catches it.
+struct SystemModel {
+    std::string name;
+    std::vector<PortInterface> interfaces;
+    std::vector<ComponentType> components;
+    std::vector<Connector> connectors;
+    Mapping mapping;
+};
+
+// find_by_id cannot search interfaces, because a PortInterface is a variant
+// and has no `id` field of its own. This uses interface_id() instead.
+inline const PortInterface* find_interface(const SystemModel& model, InterfaceId id) {
+    for (const PortInterface& pi : model.interfaces) {
+        if (interface_id(pi) == id) {
+            return &pi;
+        }
+    }
+    return nullptr;
+}
+
 }  // namespace rte::model
