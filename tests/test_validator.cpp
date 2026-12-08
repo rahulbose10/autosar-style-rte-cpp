@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "parser/arxml_parser.h"
+#include "parser/mapping_reader.h"
 #include "parser/model_validator.h"
 #include "sample_models.h"
 
@@ -180,4 +181,22 @@ TEST(Validator, FormatLooksLikeATool) {
               "  hint: set cycle-ms of Alarm_10ms to 10, or map the event to a task with a "
               "10 ms alarm");
     EXPECT_TRUE(validation::has_errors(diagnostics));
+}
+
+// End to end: files, parser, validator.
+
+TEST(Validator, EngineFilesAreClean) {
+    const SystemModel m = parser::load_system(kSource + "/examples/engine.arxml",
+                                              kSource + "/examples/engine_mapping.xml");
+    EXPECT_EQ(summary(validate(m)), Lines{});
+}
+
+TEST(Validator, BrokenEngineFilesGiveExactlyTheExpectedDiagnostics) {
+    const SystemModel m = parser::load_system(kSource + "/tests/data/engine_broken.arxml",
+                                              kSource + "/tests/data/engine_broken_mapping.xml");
+    EXPECT_EQ(summary(validate(m)), (Lines{
+                                        "error V6 EngineMonitor.OnEngineSpeed",
+                                        "warning V7 EngineMonitor.CheckSpeed",
+                                        "error V9 EngineSensor.Every10ms",
+                                    }));
 }

@@ -162,3 +162,59 @@ ctest:
 
 BUILD 3: the validator, with each rule tested on a broken copy of a good
 model.
+
+## 2026-12-09: BUILD 3, validator
+
+### Built
+
+- `parser/model_validator`: rules V1 to V9 over a finished SystemModel. Every
+  finding has a severity, a rule id, a model path, a message and a one-line
+  hint. It reports everything in one run and never changes the model.
+- `docs/validator_rules.md`: each rule labelled as AUTOSAR or project.
+- `tests/test_validator.cpp`: one test per rule. Each takes a good model,
+  breaks one thing, and expects exactly one finding. The good models must
+  give none.
+- `tests/data/engine_broken.arxml` and its mapping: the Engine files with
+  three deliberate breaks, checked end to end.
+- `tools/model_dump`: loads ARXML and mapping, prints the model to stdout and
+  the findings to stderr, exits 1 on any error. `--strict` turns an
+  unconnected R-port into an error.
+
+### Decisions
+
+- An unconnected R-port is a warning by default, which is AUTOSAR's normal
+  behaviour, and an error with `--strict`, like the spec's optional check.
+- An unmapped OperationInvokedEvent is allowed, because the server then runs
+  as a direct call. If the server does not allow concurrent invocation, all
+  of its callers must run in one task.
+- The validator has its own library that links only the model, so it works
+  on hand-built models as well as parsed ones.
+
+### Output
+
+    error V6 EngineMonitor.OnEngineSpeed: event is not mapped to any task
+      hint: add an event-to-task entry for it in the mapping file
+    warning V7 EngineMonitor.CheckSpeed: receives EngineSpeed on SpeedIn, but no connected sender writes it
+      hint: add a send access point for it in a sending runnable
+    error V9 EngineSensor.Every10ms: period is 10 ms but Alarm_10ms activates Task_10ms every 20 ms
+      hint: set cycle-ms of Alarm_10ms to 10, or map the event to a task with a 10 ms alarm
+
+ctest:
+
+    100% tests passed, 0 tests failed out of 28
+
+### Learned
+
+- Every comparison with NaN is false, so `period <= 0` lets NaN through.
+  The validator checks `!(period > 0)` instead.
+- A rule needs a test in both directions. The direct-call rule is tested
+  with two callers in one task (clean) and in two tasks (error), so it
+  cannot pass by firing on everything.
+- `EXPECT_EQ` is a macro and splits its arguments at commas, so a braced
+  list with commas has to be wrapped in parentheses.
+- Sending the dump to stdout and findings to stderr lets the dump be saved to
+  a file while the findings still show on screen.
+
+### Next
+
+BUILD 4: the RTE generator, sender-receiver first.

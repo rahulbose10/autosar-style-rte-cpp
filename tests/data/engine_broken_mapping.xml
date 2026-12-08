@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Deliberately broken copy of examples/engine_mapping.xml for the validator test. OnEngineSpeed is unmapped and the alarm runs every 20 ms. -->
+<!-- Mapping input for the engine example.
+     This is a project format, NOT an AUTOSAR format.
+     See docs/simplifications.md. -->
+<mapping system="/SwComponentTypes/Engine">
+
+  <ecu name="EngineEcu">
+    <component ref="/SwComponentTypes/EngineSensor"/>
+    <component ref="/SwComponentTypes/EngineMonitor"/>
+  </ecu>
+
+  <task name="Task_10ms" priority="10" type="basic"/>
+
+  <alarm name="Alarm_10ms" task="Task_10ms" cycle-ms="20" offset-ms="0"/>
+
+  <resource name="Res_SampleBuffer">
+    <exclusive-area ref="/SwComponentTypes/EngineSensor/EngineSensorBehavior/SampleBufferLock"/>
+  </resource>
+
+  <event-to-task event="/SwComponentTypes/EngineSensor/EngineSensorBehavior/Every10ms"
+                 task="Task_10ms" position="0"/>
+
+</mapping>
