@@ -218,3 +218,65 @@ ctest:
 ### Next
 
 BUILD 4: the RTE generator, sender-receiver first.
+
+## 2026-12-09: BUILD 4, RTE generator for sender-receiver data
+
+### Built
+
+- `generator/`: a name mangler, a code writer and the generator. It writes
+  one `Rte_<Component>.h` per component and one `Rte.c`, as strings, so tests
+  can compare them without touching the disk.
+- `rte/Std_Types.h` and `rte/Rte.h`: hand-written platform types,
+  `Std_ReturnType` and `RTE_E_OK`.
+- `tools/rte_generator`: parse, validate, stop on any error, generate.
+- `swc/engine/`: EngineSensor writes EngineSpeed, EngineMonitor reads it.
+  Neither knows the other exists. The wire is only in the ARXML.
+- CMake runs the generator whenever the ARXML, the mapping or the generator
+  changes, and builds `demo_engine` from the generated code.
+- Golden files in `tests/golden/engine`, compared byte for byte.
+- A same-names fixture: TwinA and TwinB both use `Rte_Write_Out_Value` and
+  `Rte_Read_In_Value`. It is generated, compiled and run as a test.
+
+### Decisions
+
+- Generate instead of looking connections up at runtime. Every connection is
+  known before the software runs, so each write is a plain assignment to the
+  receiver's buffer.
+- The defined function carries the component type
+  (`Rte_Write_EngineSensor_SpeedOut_EngineSpeed`). The component's own code
+  uses the short name, mapped by a `#define` in its own header.
+- One buffer per receiving port and data element, owned by the receiver.
+  Several senders feeding one receiver write into the same buffer, so the
+  reader sees whichever wrote last.
+- Queued data, client-server calls and struct types fail generation with a
+  clear message until they are implemented.
+
+### Output
+
+    EngineMonitor: EngineSpeed = 0
+    EngineMonitor: EngineSpeed = 800
+    EngineMonitor: EngineSpeed = 900
+    EngineMonitor: EngineSpeed = 1000
+
+After changing only the init value in engine.arxml from 0 to 500 and
+rebuilding, the first line became `EngineSpeed = 500`. No C file was edited.
+
+ctest:
+
+    100% tests passed, 0 tests failed out of 33
+
+### Learned
+
+- `extern "C"` in a generated header lets C++ code call C functions; without
+  it C++ looks for a mangled name and the link fails.
+- A `static` variable in a C file is visible only inside that file, so
+  components can reach a buffer only through the RTE functions.
+- In C, `uint16 + 100u` is computed in a wider type. The cast back to
+  `uint16` makes the wrap-around explicit.
+- Generated headers must be listed as sources of the target, so CMake runs
+  the generator before compiling any file that includes them.
+- A program's exit code can be a test: `add_test` treats 0 as a pass.
+
+### Next
+
+BUILD 5: client-server calls and queued sender-receiver data.

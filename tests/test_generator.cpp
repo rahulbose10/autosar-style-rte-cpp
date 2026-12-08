@@ -1,0 +1,99 @@
+#include <gtest/gtest.h>
+
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "generator/rte_generator.h"
+#include "parser/arxml_parser.h"
+#include "parser/mapping_reader.h"
+#include "sample_models.h"
+
+using namespace rte;
+
+namespace {
+
+const std::string kSource = RTE_SOURCE_DIR;
+
+std::string read_file(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return "<missing file " + path + ">";
+    }
+    std::ostringstream out;
+    out << in.rdbuf();
+    return out.str();
+}
+
+const generator::GeneratedFile* find_file(const std::vector<generator::GeneratedFile>& files,
+                                          const std::string& name) {
+    for (const auto& file : files) {
+        if (file.name == name) {
+            return &file;
+        }
+    }
+    return nullptr;
+}
+
+bool contains(const std::string& text, const std::string& part) {
+    return text.find(part) != std::string::npos;
+}
+
+}  // namespace
+
+// Golden files: the generated engine RTE must match tests/golden/engine byte
+// for byte. An intended change is accepted by hand; see tests/golden/README.md.
+TEST(Generator, EngineMatchesGoldenFiles) {
+    const model::SystemModel model = parser::load_system(
+        kSource + "/examples/engine.arxml", kSource + "/examples/engine_mapping.xml");
+    const auto files = generator::generate(model, "examples/engine.arxml");
+    ASSERT_EQ(files.size(), 3u);
+    for (const auto& file : files) {
+        EXPECT_EQ(file.content, read_file(kSource + "/tests/golden/engine/" + file.name))
+            << "file: " << file.name;
+    }
+}
+
+TEST(Generator, SameNamesGiveDistinctFunctions) {
+    const model::SystemModel model = parser::load_system(
+        kSource + "/tests/data/twins.arxml", kSource + "/tests/data/twins_mapping.xml");
+    const auto files = generator::generate(model, "tests/data/twins.arxml");
+
+    const auto* rte_c = find_file(files, "Rte.c");
+    const auto* a = find_file(files, "Rte_TwinA.h");
+    const auto* b = find_file(files, "Rte_TwinB.h");
+    ASSERT_NE(rte_c, nullptr);
+    ASSERT_NE(a, nullptr);
+    ASSERT_NE(b, nullptr);
+
+    EXPECT_TRUE(contains(rte_c->content, "Std_ReturnType Rte_Write_TwinA_Out_Value(uint8 data)"));
+    EXPECT_TRUE(contains(rte_c->content, "Std_ReturnType Rte_Write_TwinB_Out_Value(uint8 data)"));
+
+    // The same short name in both headers, each mapped to its own component.
+    EXPECT_TRUE(contains(a->content, "#define Rte_Write_Out_Value Rte_Write_TwinA_Out_Value"));
+    EXPECT_TRUE(contains(b->content, "#define Rte_Write_Out_Value Rte_Write_TwinB_Out_Value"));
+}
+
+TEST(Generator, RejectsClientServerForNow) {
+    const parser::ArxmlModel parsed =
+        parser::read_arxml(kSource + "/tests/data/calc.arxml", "/SwComponentTypes/CalcSystem");
+    try {
+        generator::generate(parsed.model, "tests/data/calc.arxml");
+        FAIL() << "expected a GenerateError";
+    } catch (const generator::GenerateError& e) {
+        EXPECT_TRUE(contains(e.what(), "client-server calls are not generated yet")) << e.what();
+    }
+}
+
+TEST(Generator, RejectsNamesThatAreNotCIdentifiers) {
+    model::SystemModel m = model::samples::build_engine_model();
+    m.components[0].ports[0].name = "Speed-Out";
+    try {
+        generator::generate(m, "test");
+        FAIL() << "expected a GenerateError";
+    } catch (const generator::GenerateError& e) {
+        EXPECT_TRUE(contains(e.what(), "port name Speed-Out is not a valid C identifier"))
+            << e.what();
+    }
+}

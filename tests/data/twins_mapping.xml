@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Mapping input for the same-names fixture. Project format, not AUTOSAR. -->
+<mapping system="/SwComponentTypes/Twins">
+  <ecu name="TwinEcu">
+    <component ref="/SwComponentTypes/TwinA"/>
+    <component ref="/SwComponentTypes/TwinB"/>
+  </ecu>
+  <task name="Task_10ms" priority="10" type="basic"/>
+  <alarm name="Alarm_10ms" task="Task_10ms" cycle-ms="10" offset-ms="0"/>
+  <event-to-task event="/SwComponentTypes/TwinA/TwinABehavior/Every10ms" task="Task_10ms" position="0"/>
+  <event-to-task event="/SwComponentTypes/TwinB/TwinBBehavior/Every10ms" task="Task_10ms" position="1"/>
+</mapping>

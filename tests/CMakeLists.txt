@@ -23,3 +23,37 @@ target_link_libraries(test_validator PRIVATE rte_validator rte_parser GTest::gte
 target_compile_options(test_validator PRIVATE -Wall -Wextra)
 target_compile_definitions(test_validator PRIVATE RTE_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 gtest_discover_tests(test_validator)
+
+add_executable(test_generator test_generator.cpp)
+target_link_libraries(test_generator PRIVATE rte_codegen rte_parser GTest::gtest_main)
+target_compile_options(test_generator PRIVATE -Wall -Wextra)
+target_compile_definitions(test_generator PRIVATE RTE_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+gtest_discover_tests(test_generator)
+
+# The same-names fixture, generated and compiled for real, then run as a test.
+set(TWINS_GEN_DIR ${CMAKE_BINARY_DIR}/generated/twins)
+set(TWINS_GEN_FILES
+  ${TWINS_GEN_DIR}/Rte_TwinA.h
+  ${TWINS_GEN_DIR}/Rte_TwinB.h
+  ${TWINS_GEN_DIR}/Rte.c
+)
+add_custom_command(
+  OUTPUT ${TWINS_GEN_FILES}
+  COMMAND rte_generator tests/data/twins.arxml -o ${TWINS_GEN_DIR}
+  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+  DEPENDS
+    rte_generator
+    ${PROJECT_SOURCE_DIR}/tests/data/twins.arxml
+    ${PROJECT_SOURCE_DIR}/tests/data/twins_mapping.xml
+  COMMENT "Generating the RTE for the same-names fixture"
+  VERBATIM
+)
+add_executable(twins_check twins/twin_a.c twins/twin_b.c twins/twins_main.c ${TWINS_GEN_FILES})
+target_include_directories(twins_check PRIVATE ${PROJECT_SOURCE_DIR}/rte ${TWINS_GEN_DIR})
+target_compile_options(twins_check PRIVATE -Wall -Wextra)
+set_target_properties(twins_check PROPERTIES
+  C_STANDARD 99
+  C_STANDARD_REQUIRED ON
+  C_EXTENSIONS OFF
+)
+add_test(NAME Generator.TwinsRunEndToEnd COMMAND twins_check)
