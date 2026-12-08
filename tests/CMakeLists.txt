@@ -17,3 +17,9 @@ target_compile_options(test_parser PRIVATE -Wall -Wextra)
 # source folder to find examples/ and tests/data/.
 target_compile_definitions(test_parser PRIVATE RTE_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 gtest_discover_tests(test_parser)
+
+add_executable(test_validator test_validator.cpp)
+target_link_libraries(test_validator PRIVATE rte_validator rte_parser GTest::gtest_main)
+target_compile_options(test_validator PRIVATE -Wall -Wextra)
+target_compile_definitions(test_validator PRIVATE RTE_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+gtest_discover_tests(test_validator)
