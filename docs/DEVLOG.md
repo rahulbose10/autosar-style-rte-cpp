@@ -84,3 +84,81 @@ ctest:
 
 BUILD 2: parse examples/engine.arxml with pugixml. The parsed model must dump
 exactly like the hand-built one.
+
+## 2026-12-09: BUILD 2, ARXML parser and mapping reader
+
+### Built
+
+- `examples/engine.arxml`: the Engine system in a subset of AUTOSAR 4.3 ARXML.
+- `examples/engine_mapping.xml`: ECU, task, alarm, resource and event-to-task
+  entries in a small project format (not AUTOSAR), referring to ARXML paths.
+- `parser/xml_file`: loads a file into its own buffer with pugixml's
+  load_buffer and turns byte offsets into line numbers by counting newlines.
+  Errors read `file:line: message`.
+- `parser/arxml_index`: pass 1. Every element with a SHORT-NAME gets its
+  AUTOSAR path. Duplicate paths fail and name both lines.
+- `parser/arxml_parser`: pass 2. Interfaces, components, ports, runnables,
+  access points, events, exclusive areas and connectors. Every reference is
+  checked for existence and for the right element kind.
+- `parser/mapping_reader`: reads the mapping file and turns its paths into
+  the ids the ARXML pass handed out.
+- `tests/data/calc.arxml`: a client-server system for the parser tests.
+- `rte_parser` library linked to `pugixml::pugixml`, found by `find_package`.
+
+### Decisions
+
+- Mapping input is a project XML file, labelled as not AUTOSAR in
+  docs/simplifications.md. Same loader and line numbers as the ARXML.
+- Ids are numbered per kind in file order, so the parsed ids match the
+  hand-built model.
+- Runnable ids are handed out before events are read, because events refer
+  to runnables listed later in the file.
+- Init values are read from the receiver com spec, where AUTOSAR puts them,
+  and copied onto the data element. Two receivers with different init
+  values are an error.
+- Anything outside the supported subset is an error, never silently skipped.
+
+### What broke
+
+- Expected the missing-reference error on line 107. It was 108: the error
+  points at the START-ON-EVENT-REF line, one below the event's SHORT-NAME.
+  The tests now work out the expected line from the edited text instead of
+  hard-coding it.
+
+### Output
+
+Pass 1 on engine.arxml: 21 paths. Error checks:
+
+    /tmp/bad_tag.arxml:6: Start-end tags mismatch
+    /tmp/dup.arxml:5: duplicate path /Twice, first defined at line 4
+    /tmp/missing_ref.arxml:108: reference to missing path /SwComponentTypes/EngineMonitor/EngineMonitorBehavior/CheckSped
+    /tmp/wrong_kind.arxml:41: /SwComponentTypes/EngineMonitor/SpeedIn is a <R-PORT-PROTOTYPE>, which is the wrong kind for <PROVIDED-INTERFACE-TREF>
+
+ctest:
+
+    100% tests passed, 0 tests failed out of 12
+
+### Learned
+
+- ARXML refers to things defined further down the file, so one pass cannot
+  resolve references. Pass 1 indexes every path, pass 2 resolves them.
+- pugixml gives byte offsets, not lines. Keeping the file text and counting
+  newlines before the offset gives the line.
+- Comparing two `const char*` with `!=` compares addresses, not text. One
+  side has to be a `std::string`.
+- `strtoull` turns "-1" into a huge positive number instead of failing, so
+  the parser rejects a minus sign itself.
+- Targets created by `find_package` are only visible in that directory and
+  below it, so `find_package(pugixml)` sits in the root CMakeLists.txt.
+
+### Open
+
+- Some wrapper element names used in the ARXML files are not yet checked
+  against the AUTOSAR 4.3.0 XSD, including SW-DATA-DEF-PROPS, the IREF
+  elements, NUMERICAL-VALUE-SPECIFICATION and the client-server error
+  elements.
+
+### Next
+
+BUILD 3: the validator, with each rule tested on a broken copy of a good
+model.
