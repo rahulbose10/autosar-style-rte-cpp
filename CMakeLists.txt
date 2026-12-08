@@ -14,5 +14,8 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(googletest)
 
 enable_testing()
+find_package(pugixml REQUIRED)
+
 add_subdirectory(model)
+add_subdirectory(parser)
 add_subdirectory(tests)
