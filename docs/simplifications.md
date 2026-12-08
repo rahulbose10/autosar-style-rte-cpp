@@ -60,3 +60,12 @@ The init value of a data element is written where AUTOSAR puts it, in the
 receiver's communication spec. The parser copies it onto the data element
 (see "Init value lives on the data element" above), so every receiver of the
 same data element must give the same init value.
+
+## Generated RTE code
+
+- Platform types and Std_ReturnType live in one hand-written file,
+  rte/Std_Types.h, instead of Platform_Types.h and Std_Types.h.
+- No compiler abstraction macros (FUNC, P2VAR) and no memory mapping
+  sections. Generated functions use plain C declarations.
+- Rte_Read always returns RTE_E_OK. A port with no connector reads its init
+  value. A real RTE has more return codes for such cases.

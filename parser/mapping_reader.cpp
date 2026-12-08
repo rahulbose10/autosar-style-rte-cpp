@@ -169,4 +169,14 @@ SystemModel load_system(const std::string& arxml_path, const std::string& mappin
     return std::move(arxml.model);
 }
 
+
+std::string default_mapping_path(const std::string& arxml_path) {
+    const std::string ext = ".arxml";
+    if (arxml_path.size() > ext.size() &&
+        arxml_path.compare(arxml_path.size() - ext.size(), ext.size(), ext) == 0) {
+        return arxml_path.substr(0, arxml_path.size() - ext.size()) + "_mapping.xml";
+    }
+    return arxml_path + "_mapping.xml";
+}
+
 }  // namespace rte::parser

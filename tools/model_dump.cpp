@@ -14,20 +14,6 @@
 #include "parser/model_validator.h"
 #include "parser/xml_file.h"
 
-namespace {
-
-// examples/engine.arxml -> examples/engine_mapping.xml
-std::string default_mapping(const std::string& arxml) {
-    const std::string ext = ".arxml";
-    if (arxml.size() > ext.size() &&
-        arxml.compare(arxml.size() - ext.size(), ext.size(), ext) == 0) {
-        return arxml.substr(0, arxml.size() - ext.size()) + "_mapping.xml";
-    }
-    return arxml + "_mapping.xml";
-}
-
-}  // namespace
-
 int main(int argc, char** argv) {
     bool strict = false;
     std::vector<std::string> files;
@@ -43,7 +29,8 @@ int main(int argc, char** argv) {
         std::cerr << "usage: model_dump FILE.arxml [MAPPING.xml] [--strict]\n";
         return 2;
     }
-    const std::string mapping = files.size() == 2 ? files[1] : default_mapping(files[0]);
+    const std::string mapping =
+        files.size() == 2 ? files[1] : rte::parser::default_mapping_path(files[0]);
 
     try {
         const rte::model::SystemModel model = rte::parser::load_system(files[0], mapping);

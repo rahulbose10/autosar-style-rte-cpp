@@ -18,5 +18,6 @@ find_package(pugixml REQUIRED)
 
 add_subdirectory(model)
 add_subdirectory(parser)
+add_subdirectory(generator)
 add_subdirectory(tools)
 add_subdirectory(tests)
