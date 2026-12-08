@@ -39,3 +39,24 @@ In AUTOSAR OS an alarm is attached to a counter and its cycle and offset are
 counted in that counter's ticks. Here there is one implicit 1 ms counter, so
 alarms store their cycle and offset directly in milliseconds. Every period in
 this project is a whole number of milliseconds, so nothing is lost.
+
+## The mapping input is a project format
+
+Real AUTOSAR keeps the placement of components on ECUs in the system
+description, and the mapping of RTE events to OS tasks in the ECU
+configuration. Both are verbose. This project puts ECUs, tasks, alarms,
+resources and event-to-task entries into one small XML file of its own
+(examples/*_mapping.xml). That file is not an AUTOSAR format. It refers to
+ARXML elements by their AUTOSAR paths, so a renamed element is caught.
+
+## ARXML subset
+
+Only a subset of ARXML elements is read, and files are not validated against
+the official XSD. Data types are the AUTOSAR platform types, referenced as
+/AUTOSAR_Platform/ImplementationDataTypes/<name>, and are built into the
+parser instead of being read from a file.
+
+The init value of a data element is written where AUTOSAR puts it, in the
+receiver's communication spec. The parser copies it onto the data element
+(see "Init value lives on the data element" above), so every receiver of the
+same data element must give the same init value.
