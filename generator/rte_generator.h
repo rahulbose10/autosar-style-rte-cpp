@@ -19,9 +19,10 @@ struct GeneratedFile {
 };
 
 // Generates the RTE for a model that passed the validator: one header
-// Rte_<Component>.h per component, and Rte.c with the buffers and the API
+// Rte_<Component>.h per component, and Rte.c with the buffers, queues and API
 // functions. source_name only goes into the DO NOT EDIT banner.
-// Supported so far: last-is-best sender-receiver data of primitive types.
+// Supported: sender-receiver data (last-is-best and queued) of primitive
+// types, and client-server calls as direct calls into the server runnable.
 // Anything else throws GenerateError naming what is not supported yet.
 std::vector<GeneratedFile> generate(const model::SystemModel& model,
                                     const std::string& source_name);

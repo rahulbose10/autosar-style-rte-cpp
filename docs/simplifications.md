@@ -77,3 +77,12 @@ same data element must give the same init value.
   the value.
 - Queues are not protected against concurrent access yet. Everything runs on
   one thread until the OS layer exists.
+
+## Client-server calls
+
+- Rte_Call is always a synchronous direct call into the server runnable, in
+  the caller's task. A server whose OperationInvokedEvent is mapped to a task
+  is rejected by the generator.
+- An unconnected client port is rejected by the generator instead of
+  returning an "unconnected" code at runtime.
+- Arguments must be primitive types.

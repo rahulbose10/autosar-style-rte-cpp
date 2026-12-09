@@ -40,6 +40,11 @@ bool contains(const std::string& text, const std::string& part) {
     return text.find(part) != std::string::npos;
 }
 
+model::SystemModel calc_model() {
+    return parser::load_system(kSource + "/tests/data/calc.arxml",
+                               kSource + "/tests/data/calc_mapping.xml");
+}
+
 }  // namespace
 
 // Golden files: the generated engine RTE must match tests/golden/engine byte
@@ -75,29 +80,6 @@ TEST(Generator, SameNamesGiveDistinctFunctions) {
     EXPECT_TRUE(contains(b->content, "#define Rte_Write_Out_Value Rte_Write_TwinB_Out_Value"));
 }
 
-TEST(Generator, RejectsClientServerForNow) {
-    const parser::ArxmlModel parsed =
-        parser::read_arxml(kSource + "/tests/data/calc.arxml", "/SwComponentTypes/CalcSystem");
-    try {
-        generator::generate(parsed.model, "tests/data/calc.arxml");
-        FAIL() << "expected a GenerateError";
-    } catch (const generator::GenerateError& e) {
-        EXPECT_TRUE(contains(e.what(), "client-server calls are not generated yet")) << e.what();
-    }
-}
-
-TEST(Generator, RejectsNamesThatAreNotCIdentifiers) {
-    model::SystemModel m = model::samples::build_engine_model();
-    m.components[0].ports[0].name = "Speed-Out";
-    try {
-        generator::generate(m, "test");
-        FAIL() << "expected a GenerateError";
-    } catch (const generator::GenerateError& e) {
-        EXPECT_TRUE(contains(e.what(), "port name Speed-Out is not a valid C identifier"))
-            << e.what();
-    }
-}
-
 TEST(Generator, QueuedDataUsesSendAndReceive) {
     const model::SystemModel model = parser::load_system(
         kSource + "/tests/data/queue.arxml", kSource + "/tests/data/queue_mapping.xml");
@@ -128,5 +110,46 @@ TEST(Generator, QueuedReceiverNeedsQueueLength) {
         FAIL() << "expected a GenerateError";
     } catch (const generator::GenerateError& e) {
         EXPECT_TRUE(contains(e.what(), "queued data needs a QUEUE-LENGTH")) << e.what();
+    }
+}
+
+TEST(Generator, ClientServerCallsTheServerDirectly) {
+    const auto files = generator::generate(calc_model(), "tests/data/calc.arxml");
+
+    const auto* rte_c = find_file(files, "Rte.c");
+    const auto* client = find_file(files, "Rte_Client.h");
+    const auto* calculator = find_file(files, "Rte_Calculator.h");
+    ASSERT_NE(rte_c, nullptr);
+    ASSERT_NE(client, nullptr);
+    ASSERT_NE(calculator, nullptr);
+
+    EXPECT_TRUE(contains(client->content, "#define Rte_Call_Calc_Add Rte_Call_Client_Calc_Add"));
+    EXPECT_TRUE(contains(client->content,
+                         "#define RTE_E_CalcInterface_E_OVERFLOW ((Std_ReturnType)1u)"));
+    EXPECT_TRUE(contains(calculator->content,
+                         "Std_ReturnType Calculator_Add(sint32 a, sint32 b, sint32* result);"));
+    EXPECT_TRUE(contains(rte_c->content, "return Calculator_Add(a, b, result);"));
+}
+
+TEST(Generator, MappedServerEventIsRejected) {
+    model::SystemModel m = calc_model();
+    m.mapping.event_to_task.push_back({model::EventId{1}, model::TaskId{1}, 1});  // OnAdd into Task_Init
+    try {
+        generator::generate(m, "test");
+        FAIL() << "expected a GenerateError";
+    } catch (const generator::GenerateError& e) {
+        EXPECT_TRUE(contains(e.what(), "only direct calls are generated")) << e.what();
+    }
+}
+
+TEST(Generator, RejectsNamesThatAreNotCIdentifiers) {
+    model::SystemModel m = model::samples::build_engine_model();
+    m.components[0].ports[0].name = "Speed-Out";
+    try {
+        generator::generate(m, "test");
+        FAIL() << "expected a GenerateError";
+    } catch (const generator::GenerateError& e) {
+        EXPECT_TRUE(contains(e.what(), "port name Speed-Out is not a valid C identifier"))
+            << e.what();
     }
 }

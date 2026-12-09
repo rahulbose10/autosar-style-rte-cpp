@@ -280,3 +280,68 @@ ctest:
 ### Next
 
 BUILD 5: client-server calls and queued sender-receiver data.
+
+## 2026-12-09: BUILD 5, queued data and client-server calls
+
+### Built
+
+- `rte/Rte_Queue`: a fixed-capacity circular queue in C. Push returns
+  RTE_E_LIMIT when full and remembers the loss. Pop returns RTE_E_NO_DATA when
+  empty, and RTE_E_LOST_DATA once after a loss.
+- `rte_runtime`: a small C library with the hand-written RTE support code.
+- The generator now emits Rte_Send and Rte_Receive for queued data, with
+  static queue storage sized from QUEUE-LENGTH.
+- The generator now emits Rte_Call as a direct call into the server runnable,
+  the server prototype in the server's header, and one RTE_E_<Interface>_<Error>
+  define per application error.
+- Two new fixtures, each generated, compiled and run as a test: Keypad to
+  Display with a queue of 8, and Client to Calculator with Add.
+
+### Decisions
+
+- Queue logic is written and tested once, by hand. The generator only creates
+  the storage and the queue struct for each receiving port.
+- When a queue is full, the new value is dropped and the old ones are kept,
+  so the receiver sees the oldest data first.
+- Rte_Call is a direct call. It is only safe when the server allows
+  concurrent invocation or all callers share one task, which the validator
+  already checks (V6).
+- The server prototype returns Std_ReturnType when the operation has possible
+  errors, and void otherwise.
+
+### Output
+
+Queue test (length 8, nine sends, then receives until empty):
+
+    queue test passed
+
+Client-server test:
+
+    Add(2, 3) returned 0, result 5
+    Add(INT32_MAX, 1) returned 1, result -1
+    client-server test passed
+
+ctest:
+
+    100% tests passed, 0 tests failed out of 38
+
+### Learned
+
+- RTE_E_LOST_DATA is an overlay bit added to another code, so it is tested
+  with a mask, not with ==.
+- A circular buffer never shifts elements: head and count are enough, and
+  the next slot is (head + count) % capacity.
+- Signed overflow is undefined behaviour in C, so the server checks whether
+  a + b would overflow before adding.
+- OUT arguments are pointers so the server can write into the caller's
+  variable. On an error the server leaves them untouched.
+
+### Open
+
+- Check the return code values (0, 64, 130, 131) against Table 5.4, and the
+  RTE_E_<Interface>_<Error> naming and the server prototype's return type
+  against the RTE specification.
+
+### Next
+
+BUILD 6: the OS layer, which starts with the scheduler execution model decision.

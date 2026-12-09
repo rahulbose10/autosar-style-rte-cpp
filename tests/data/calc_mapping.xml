@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Mapping input for the client-server fixture. Project format, not AUTOSAR.
+     OnAdd is left unmapped on purpose: the server runs as a direct call in
+     the client's task. -->
+<mapping system="/SwComponentTypes/CalcSystem">
+  <ecu name="CalcEcu">
+    <component ref="/SwComponentTypes/Calculator"/>
+    <component ref="/SwComponentTypes/Client"/>
+  </ecu>
+  <task name="Task_Init" priority="20" type="basic"/>
+  <event-to-task event="/SwComponentTypes/Client/ClientBehavior/OnStartup" task="Task_Init" position="0"/>
+</mapping>

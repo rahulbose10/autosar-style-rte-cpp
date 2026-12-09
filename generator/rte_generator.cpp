@@ -54,22 +54,33 @@ std::string c_literal(const InitValue& init, PrimitiveType type) {
 // One generated RTE function.
 //   Write and Read: last-is-best data, through buffers.
 //   Send and Receive: queued data, through queues.
+//   Call: a client-server call, as a direct call into the server runnable.
 struct Api {
-    std::string kind;                  // "Write", "Read", "Send" or "Receive"
+    std::string kind;                  // "Write", "Read", "Send", "Receive" or "Call"
     std::string full_name;             // Rte_Write_EngineSensor_SpeedOut_EngineSpeed
     std::string short_name;            // Rte_Write_SpeedOut_EngineSpeed
-    std::string type;                  // C type of the data, for example uint16
-    std::vector<std::string> targets;  // Write/Send: receiver buffers or queues;
-                                       // Read/Receive: its own buffer or queue
+    std::string params;                // parameter list, for example "uint16 data"
+    std::vector<std::string> targets;  // data: buffers or queues it touches
+    std::string server_symbol;         // Call only: the server runnable
+    std::string call_args;             // Call only: "a, b, result"
+    bool server_returns_status = false;
 };
 
-bool takes_value(const Api& api) {
-    return api.kind == "Write" || api.kind == "Send";
+std::string signature(const Api& api) {
+    return "Std_ReturnType " + api.full_name + "(" + api.params + ")";
 }
 
-std::string signature(const Api& api) {
-    return "Std_ReturnType " + api.full_name + "(" + api.type +
-           (takes_value(api) ? " data)" : "* data)");
+// A runnable started by an OperationInvokedEvent, with the prototype the
+// operation gives it.
+struct Server {
+    std::string symbol;
+    std::string params;
+    bool returns_status;  // Std_ReturnType if the operation has possible errors
+};
+
+std::string server_prototype(const Server& s) {
+    return std::string(s.returns_status ? "Std_ReturnType " : "void ") + s.symbol + "(" +
+           s.params + ")";
 }
 
 struct Buffer {
@@ -92,15 +103,20 @@ public:
     std::vector<GeneratedFile> run() {
         for (const ComponentType& c : m_.components) {
             check_names(c);
+            collect_errors(c);
+            collect_servers(c);
         }
         // Reads first: they create the buffers and queues. Writes then look up
         // which receiver buffers or queues exist on the other end of their
-        // connectors.
+        // connectors. Calls need the servers collected above.
         for (const ComponentType& c : m_.components) {
             collect_reads(c);
         }
         for (const ComponentType& c : m_.components) {
             collect_writes(c);
+        }
+        for (const ComponentType& c : m_.components) {
+            collect_calls(c);
         }
 
         std::vector<GeneratedFile> files;
@@ -147,6 +163,118 @@ private:
         }
     }
 
+    // Client-server helpers
+
+    const Operation& operation_of(const ComponentType& c, PortId port_id, OperationId op_id,
+                                  const std::string& where) const {
+        const Port* port = find_by_id(c.ports, port_id);
+        const PortInterface* pi = port != nullptr ? find_interface(m_, port->port_interface) : nullptr;
+        const auto* cs = pi != nullptr ? std::get_if<ClientServerInterface>(pi) : nullptr;
+        const Operation* op = cs != nullptr ? find_by_id(cs->operations, op_id) : nullptr;
+        if (op == nullptr) {
+            fail(where + ": the operation does not resolve; run the validator first");
+        }
+        if (!is_c_identifier(op->name)) {
+            fail("operation name " + op->name + " is not a valid C identifier");
+        }
+        return *op;
+    }
+
+    // "sint32 a, sint32 b, sint32* result": IN by value, OUT and INOUT by pointer.
+    std::string operation_params(const Operation& op) const {
+        if (op.arguments.empty()) {
+            return "void";
+        }
+        std::string params;
+        for (const Argument& a : op.arguments) {
+            if (!is_c_identifier(a.name)) {
+                fail("argument name " + a.name + " is not a valid C identifier");
+            }
+            const auto* p = std::get_if<PrimitiveType>(&a.type);
+            if (p == nullptr) {
+                fail("operation " + op.name + ": struct arguments are not generated yet");
+            }
+            if (!params.empty()) {
+                params += ", ";
+            }
+            params += std::string(c_type(*p)) +
+                      (a.direction == ArgumentDirection::In ? " " : "* ") + a.name;
+        }
+        return params;
+    }
+
+    // "a, b, result": the argument names, passed straight on to the server.
+    static std::string operation_args(const Operation& op) {
+        std::string args;
+        for (const Argument& a : op.arguments) {
+            if (!args.empty()) {
+                args += ", ";
+            }
+            args += a.name;
+        }
+        return args;
+    }
+
+    // One #define per application error of every client-server interface the
+    // component uses, on either side.
+    void collect_errors(const ComponentType& c) {
+        std::set<std::string> seen;
+        for (const Port& p : c.ports) {
+            const PortInterface* pi = find_interface(m_, p.port_interface);
+            const auto* cs = pi != nullptr ? std::get_if<ClientServerInterface>(pi) : nullptr;
+            if (cs == nullptr) {
+                continue;
+            }
+            if (!is_c_identifier(cs->name)) {
+                fail("interface name " + cs->name + " is not a valid C identifier");
+            }
+            for (const Operation& op : cs->operations) {
+                for (const ApplicationError& err : op.possible_errors) {
+                    if (!is_c_identifier(err.name)) {
+                        fail("error name " + err.name + " is not a valid C identifier");
+                    }
+                    const std::string macro = "RTE_E_" + cs->name + "_" + err.name;
+                    if (!seen.insert(macro).second) {
+                        continue;
+                    }
+                    error_defines_[c.id.value].push_back(
+                        "#define " + macro + " ((Std_ReturnType)" + std::to_string(err.code) + "u)");
+                }
+            }
+        }
+    }
+
+    // Every runnable started by an OperationInvokedEvent gets the prototype
+    // its operation defines. Only direct calls are generated, so the event
+    // must not be mapped to a task.
+    void collect_servers(const ComponentType& c) {
+        for (const RteEvent& e : c.events) {
+            const auto* invoked = std::get_if<OperationInvokedEvent>(&e.kind);
+            if (invoked == nullptr) {
+                continue;
+            }
+            const std::string where = c.name + "." + e.name;
+            for (const EventToTask& entry : m_.mapping.event_to_task) {
+                if (entry.event == e.id) {
+                    fail(where + ": the event is mapped to a task, but only direct calls are "
+                         "generated; leave it unmapped");
+                }
+            }
+            const Operation& op = operation_of(c, invoked->port, invoked->operation, where);
+            const Runnable* r = find_by_id(c.runnables, e.runnable);
+            if (r == nullptr) {
+                fail(where + ": the event's runnable does not resolve; run the validator first");
+            }
+            const Server server{r->symbol, operation_params(op), !op.possible_errors.empty()};
+            const auto [it, inserted] = servers_.emplace(r->id.value, server);
+            if (!inserted && it->second.params != server.params) {
+                fail(where + ": runnable " + r->symbol + " serves two operations with different arguments");
+            }
+        }
+    }
+
+    // Sender-receiver helpers
+
     Target resolve(const ComponentType& c, const AccessPoint& ap) const {
         const auto* t = std::get_if<DataTarget>(&ap.target);
         const Port* port = t != nullptr ? find_by_id(c.ports, t->port) : nullptr;
@@ -167,13 +295,14 @@ private:
         return {port, de, *primitive};
     }
 
-    void add_api(const ComponentType& c, const std::string& kind, const Target& t,
-                 std::vector<std::string> targets) {
+    void add_data_api(const ComponentType& c, const std::string& kind, const Target& t,
+                      std::vector<std::string> targets) {
+        const bool takes_value = kind == "Write" || kind == "Send";
         Api api;
         api.kind = kind;
         api.full_name = api_name(kind, c.name, t.port->name, t.element->name);
         api.short_name = short_api_name(kind, t.port->name, t.element->name);
-        api.type = c_type(t.type);
+        api.params = std::string(c_type(t.type)) + (takes_value ? " data" : "* data");
         api.targets = std::move(targets);
         claim(api.full_name);
         apis_[c.id.value].push_back(std::move(api));
@@ -182,9 +311,6 @@ private:
     void collect_reads(const ComponentType& c) {
         for (const Runnable& r : c.runnables) {
             for (const AccessPoint& ap : r.access_points) {
-                if (ap.role == AccessRole::ServerCall) {
-                    fail(c.name + "." + r.name + ": client-server calls are not generated yet");
-                }
                 if (ap.role != AccessRole::Receive) {
                     continue;
                 }
@@ -207,7 +333,7 @@ private:
         claim(buffer);
         buffer_names_.insert(buffer);
         buffers_.push_back({buffer, c_type(t.type), c_literal(t.element->init, t.type)});
-        add_api(c, "Read", t, {buffer});
+        add_data_api(c, "Read", t, {buffer});
     }
 
     // Queued: one queue per receiving port and data element, sized by the
@@ -232,7 +358,7 @@ private:
         claim(storage);
         queue_names_.insert(queue);
         queues_.push_back({queue, storage, c_type(t.type), length});
-        add_api(c, "Receive", t, {queue});
+        add_data_api(c, "Receive", t, {queue});
     }
 
     void collect_writes(const ComponentType& c) {
@@ -268,7 +394,70 @@ private:
                         targets.push_back(target);
                     }
                 }
-                add_api(c, kind, t, std::move(targets));
+                add_data_api(c, kind, t, std::move(targets));
+            }
+        }
+    }
+
+    // Client side: one Rte_Call per server call access point, calling the
+    // server runnable on the other end of the client port's connector.
+    void collect_calls(const ComponentType& c) {
+        std::set<std::string> done;
+        for (const Runnable& r : c.runnables) {
+            for (const AccessPoint& ap : r.access_points) {
+                const auto* t = std::get_if<OperationTarget>(&ap.target);
+                if (ap.role != AccessRole::ServerCall || t == nullptr) {
+                    continue;
+                }
+                const std::string where = c.name + "." + r.name;
+                const Operation& op = operation_of(c, t->port, t->operation, where);
+                const Port* port = find_by_id(c.ports, t->port);
+                const std::string full = api_name("Call", c.name, port->name, op.name);
+                if (!done.insert(full).second) {
+                    continue;  // another runnable of this component makes the same call
+                }
+
+                // The one server connected to this client port. The validator
+                // allows at most one (rule V2).
+                const Connector* wire = nullptr;
+                for (const Connector& cn : m_.connectors) {
+                    if (cn.requester.component == c.id && cn.requester.port == port->id) {
+                        wire = &cn;
+                    }
+                }
+                if (wire == nullptr) {
+                    fail(where + ": client port " + port->name +
+                         " is not connected; unconnected client ports are not generated yet");
+                }
+
+                const ComponentType* sc = find_by_id(m_.components, wire->provider.component);
+                const Server* server = nullptr;
+                if (sc != nullptr) {
+                    for (const RteEvent& e : sc->events) {
+                        const auto* invoked = std::get_if<OperationInvokedEvent>(&e.kind);
+                        if (invoked != nullptr && invoked->port == wire->provider.port &&
+                            invoked->operation == op.id) {
+                            const auto it = servers_.find(e.runnable.value);
+                            if (it != servers_.end()) {
+                                server = &it->second;
+                            }
+                        }
+                    }
+                }
+                if (server == nullptr) {
+                    fail(where + ": no runnable serves operation " + op.name + " on the connected port");
+                }
+
+                Api api;
+                api.kind = "Call";
+                api.full_name = full;
+                api.short_name = short_api_name("Call", port->name, op.name);
+                api.params = server->params;
+                api.server_symbol = server->symbol;
+                api.call_args = operation_args(op);
+                api.server_returns_status = server->returns_status;
+                claim(api.full_name);
+                apis_[c.id.value].push_back(std::move(api));
             }
         }
     }
@@ -293,6 +482,15 @@ private:
         w.line("#endif");
         w.blank();
 
+        const auto errors = error_defines_.find(c.id.value);
+        if (errors != error_defines_.end()) {
+            w.line("/* Application errors of the client-server interfaces " + c.name + " uses. */");
+            for (const std::string& define : errors->second) {
+                w.line(define);
+            }
+            w.blank();
+        }
+
         const auto it = apis_.find(c.id.value);
         if (it != apis_.end()) {
             w.line("/* RTE API for " + c.name + ", one function per declared access point. */");
@@ -305,7 +503,10 @@ private:
         if (!c.runnables.empty()) {
             w.line("/* Runnables " + c.name + " must implement. */");
             for (const Runnable& r : c.runnables) {
-                w.line("void " + r.symbol + "(void);");
+                const auto s = servers_.find(r.id.value);
+                w.line((s != servers_.end() ? server_prototype(s->second)
+                                            : "void " + r.symbol + "(void)") +
+                       ";");
             }
             w.blank();
         }
@@ -344,8 +545,16 @@ private:
                 w.close_block();
             }
             w.line("return result;");
-        } else {
+        } else if (api.kind == "Receive") {
             w.line("return Rte_QueuePop(&" + api.targets[0] + ", data);");
+        } else {
+            // Call: run the server here, in the caller's task.
+            if (api.server_returns_status) {
+                w.line("return " + api.server_symbol + "(" + api.call_args + ");");
+            } else {
+                w.line(api.server_symbol + "(" + api.call_args + ");");
+                w.line("return RTE_E_OK;");
+            }
         }
     }
 
@@ -379,6 +588,14 @@ private:
             w.blank();
         }
 
+        if (!servers_.empty()) {
+            w.line("/* Server runnables, called directly by Rte_Call in the caller's task. */");
+            for (const auto& entry : servers_) {
+                w.line(server_prototype(entry.second) + ";");
+            }
+            w.blank();
+        }
+
         for (const ComponentType& c : m_.components) {
             const auto it = apis_.find(c.id.value);
             if (it == apis_.end()) {
@@ -399,7 +616,9 @@ private:
 
     const SystemModel& m_;
     std::string source_;
-    std::map<std::uint32_t, std::vector<Api>> apis_;  // by component id
+    std::map<std::uint32_t, std::vector<Api>> apis_;            // by component id
+    std::map<std::uint32_t, std::vector<std::string>> error_defines_;  // by component id
+    std::map<std::uint32_t, Server> servers_;                   // by runnable id
     std::vector<Buffer> buffers_;
     std::vector<Queue> queues_;
     std::set<std::string> buffer_names_;

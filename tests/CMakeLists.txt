@@ -87,3 +87,33 @@ set_target_properties(queue_check PROPERTIES
   C_EXTENSIONS OFF
 )
 add_test(NAME Generator.QueueSemantics COMMAND queue_check)
+
+# The client-server fixture: generated, compiled with the calculator and the
+# client, and run as the BUILD 5 client-server test.
+set(CALC_GEN_DIR ${CMAKE_BINARY_DIR}/generated/calc)
+set(CALC_GEN_FILES
+  ${CALC_GEN_DIR}/Rte_Calculator.h
+  ${CALC_GEN_DIR}/Rte_Client.h
+  ${CALC_GEN_DIR}/Rte.c
+)
+add_custom_command(
+  OUTPUT ${CALC_GEN_FILES}
+  COMMAND rte_generator tests/data/calc.arxml -o ${CALC_GEN_DIR}
+  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+  DEPENDS
+    rte_generator
+    ${PROJECT_SOURCE_DIR}/tests/data/calc.arxml
+    ${PROJECT_SOURCE_DIR}/tests/data/calc_mapping.xml
+  COMMENT "Generating the RTE for the client-server fixture"
+  VERBATIM
+)
+add_executable(calc_check calc/calculator.c calc/client.c calc/calc_main.c ${CALC_GEN_FILES})
+target_include_directories(calc_check PRIVATE ${CALC_GEN_DIR})
+target_link_libraries(calc_check PRIVATE rte_runtime)
+target_compile_options(calc_check PRIVATE -Wall -Wextra)
+set_target_properties(calc_check PROPERTIES
+  C_STANDARD 99
+  C_STANDARD_REQUIRED ON
+  C_EXTENSIONS OFF
+)
+add_test(NAME Generator.ClientServerCall COMMAND calc_check)
