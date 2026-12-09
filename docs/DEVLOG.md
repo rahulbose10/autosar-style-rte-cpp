@@ -345,3 +345,68 @@ ctest:
 ### Next
 
 BUILD 6: the OS layer, which starts with the scheduler execution model decision.
+
+## 2026-12-09: BUILD 6, the OS layer
+
+### Built
+
+- `os/`: tasks, alarms, events and resources, a fixed-priority preemptive
+  scheduler on virtual ticks, and a trace of every activation, preemption
+  and termination.
+- Resource ceilings are computed from the tasks that take each resource.
+- Tests for preemption order, priority inversion with and without the
+  ceiling, events, periodic alarms and the activation limit.
+
+### Decisions
+
+- The scheduler is a virtual-tick simulation, not real threads. VM A has
+  `ulimit -r` at 0, 4 CPUs, and real-time throttling at 950000 of every
+  1000000 microseconds. Real threads would need extra privileges, pinning to
+  one CPU, and would give results that vary between runs. The simulation is
+  deterministic, and every trace says that preemption is modelled.
+- A task body is a list of steps. Only Work takes time.
+- At equal priority the running task keeps the CPU.
+
+### Output
+
+    preemption: modelled: virtual ticks, preemption only between ticks and between steps
+      0 Low activated
+      0 Low starts
+      1 Mid activated
+      1 Mid preempts Low
+      2 High activated
+      2 High preempts Mid
+      3 High terminates
+      3 Mid resumes
+      4 Mid terminates
+      4 Low resumes
+      7 Low terminates
+
+Priority inversion. High's blocking in ticks; Low holds R for 3 ticks:
+
+    medium work, without ceiling, with ceiling
+      0, 2, 2
+      2, 4, 2
+      4, 6, 2
+      8, 10, 2
+
+ctest:
+
+    100% tests passed, 0 tests failed out of 44
+
+### Learned
+
+- Without the ceiling, High's blocking grows with work that has nothing to
+  do with the resource. That is the Mars Pathfinder bug, which was fixed by
+  turning on priority inheritance for the lock.
+- With the immediate priority ceiling, a task holding a resource runs at the
+  highest priority of any task that uses it, so High waits at most one
+  critical section of a lower task.
+- A test cannot observe "unbounded". It can show a trend: blocking that grows
+  with medium work, against blocking that stays flat.
+- A program counter per task is all a preempted task needs to resume where it
+  stopped.
+
+### Next
+
+BUILD 7: map RTE events to tasks and generate the task bodies.

@@ -86,3 +86,17 @@ same data element must give the same init value.
 - An unconnected client port is rejected by the generator instead of
   returning an "unconnected" code at runtime.
 - Arguments must be primitive types.
+
+## Scheduler
+
+- Preemption is modelled, not real. The OS runs in one thread on virtual
+  ticks. A task's execution time is written as Work steps, and a higher-
+  priority task can take over only between ticks or between steps, never in
+  the middle of a step. Real preemption would need real-time threads under
+  SCHED_FIFO, which on VM A means lifting `ulimit -r 0` and pinning every
+  task thread to one of the 4 CPUs.
+- One CPU is modelled.
+- A basic task allows one activation at a time. Extra activations are lost
+  and counted, not queued.
+- Resources use OSEK's immediate priority ceiling. Turning the ceiling off
+  makes them plain locks, which exists only for the priority inversion test.

@@ -117,3 +117,8 @@ set_target_properties(calc_check PROPERTIES
   C_EXTENSIONS OFF
 )
 add_test(NAME Generator.ClientServerCall COMMAND calc_check)
+
+add_executable(test_os test_os.cpp)
+target_link_libraries(test_os PRIVATE rte_os GTest::gtest_main)
+target_compile_options(test_os PRIVATE -Wall -Wextra)
+gtest_discover_tests(test_os)
