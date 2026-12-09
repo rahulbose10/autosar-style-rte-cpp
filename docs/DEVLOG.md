@@ -410,3 +410,74 @@ ctest:
 ### Next
 
 BUILD 7: map RTE events to tasks and generate the task bodies.
+
+## 2026-12-10: BUILD 7, generated task bodies on the OS
+
+### Built
+
+- The generator now writes task bodies into Rte.c from the event-to-task
+  mapping, in position order, plus task and alarm tables and Rte_Start.
+- Data received and init events are pending flags. A write sets the flag,
+  and activates the receiving task when the writer runs in another task.
+- `rte/Rte_OsConfig.h`: the table layout shared by the generated C code and
+  the OS.
+- `os/rte_glue`: builds the OS from the generated tables, runs Rte_Start once
+  at StartOS, and provides Rte_ActivateTask to generated code.
+- The OS can activate tasks from inside a running task and hand every trace
+  line to a sink for live output.
+- `demo_engine` now runs on the OS. The hand-written main that called the
+  runnables directly is gone.
+- The engine golden file was updated after reading the diff line by line.
+
+### Decisions
+
+- A runnable is not schedulable, a task is. The mapping places events, not
+  runnables, so one runnable can be triggered from different tasks.
+- The engine application is compiled once as an object library and reused by
+  the demo and its test, so the generator never runs twice in parallel.
+
+### Output
+
+    preemption: modelled: virtual ticks, preemption only between ticks and between steps
+    0 Task_10ms starts
+    EngineMonitor: EngineSpeed = 800
+    10 Task_10ms starts
+    EngineMonitor: EngineSpeed = 900
+    20 Task_10ms starts
+    EngineMonitor: EngineSpeed = 1000
+
+The change demo. I changed only the TimingEvent period in engine.arxml to
+0.1, added Task_100ms and Alarm_100ms to the mapping, and mapped the event to
+Task_100ms. `git diff --stat` listed only those two files. After
+`cmake --build build`:
+
+    0 Task_100ms starts
+    0 Task_10ms preempts Task_100ms
+    EngineMonitor: EngineSpeed = 800
+    100 Task_100ms starts
+    100 Task_10ms preempts Task_100ms
+    EngineMonitor: EngineSpeed = 900
+    200 Task_100ms starts
+    200 Task_10ms preempts Task_100ms
+    EngineMonitor: EngineSpeed = 1000
+
+ctest:
+
+    100% tests passed, 0 tests failed out of 47
+
+### Learned
+
+- A task body is just a C function that calls runnables in mapping order.
+  The OS schedules tasks and never sees a runnable.
+- Clearing a pending flag before calling the runnable means data that
+  arrives while the runnable runs is not lost.
+- Activating a task from inside itself is a lost activation, so the
+  generator only activates a different task.
+- The linker needs every function an object file refers to, even one that is
+  never called, which is why the fixtures without an OS need small stubs.
+- One custom command output used by two targets can make a parallel build run
+  the generator twice. An object library gives it one owner.
+
+### Next
+
+BUILD 8: exclusive areas, and the torn struct shown failing first.

@@ -153,3 +153,32 @@ TEST(Generator, RejectsNamesThatAreNotCIdentifiers) {
             << e.what();
     }
 }
+
+TEST(Generator, TaskBodiesFollowTheMapping) {
+    const model::SystemModel model = parser::load_system(
+        kSource + "/examples/engine.arxml", kSource + "/examples/engine_mapping.xml");
+    const auto files = generator::generate(model, "examples/engine.arxml");
+    const auto* rte_c = find_file(files, "Rte.c");
+    ASSERT_NE(rte_c, nullptr);
+
+    EXPECT_TRUE(contains(rte_c->content, "void Rte_Task_Task_10ms(void)"));
+    EXPECT_TRUE(contains(rte_c->content, "    EngineSensor_SampleSpeed(); /* EngineSensor.Every10ms */"));
+    EXPECT_TRUE(contains(rte_c->content, "Rte_Pending_EngineMonitor_OnEngineSpeed = TRUE;"));
+    // Writer and reader share Task_10ms, so the write activates nothing.
+    EXPECT_FALSE(contains(rte_c->content, "Rte_ActivateTask(0u)"));
+}
+
+TEST(Generator, WriteActivatesTheReceiversTaskInAnotherTask) {
+    model::SystemModel m = model::samples::build_engine_model();
+    // The money demo, done on the model: SampleSpeed moves to a 100 ms task.
+    m.mapping.tasks.push_back({model::TaskId{2}, "Task_100ms", 5, model::TaskType::Basic});
+    m.mapping.alarms.push_back({model::AlarmId{2}, "Alarm_100ms", model::TaskId{2}, 100, 0});
+    m.mapping.event_to_task[0].task = model::TaskId{2};
+
+    const auto files = generator::generate(m, "test");
+    const auto* rte_c = find_file(files, "Rte.c");
+    ASSERT_NE(rte_c, nullptr);
+
+    EXPECT_TRUE(contains(rte_c->content, "Rte_ActivateTask(0u); /* Task_10ms */"));
+    EXPECT_TRUE(contains(rte_c->content, "{ \"Alarm_100ms\", 1u, 0u, 100u },"));
+}

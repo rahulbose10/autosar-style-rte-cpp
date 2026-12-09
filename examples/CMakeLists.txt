@@ -21,16 +21,30 @@ add_custom_command(
   VERBATIM
 )
 
-add_executable(demo_engine
-  demo_engine_main.c
+# The engine application compiled once, as an object library: the generated
+# RTE plus the components. Both programs below reuse these objects. If both
+# listed the generated files themselves, a parallel build could run the
+# generator twice at the same time.
+add_library(engine_app OBJECT
   ${PROJECT_SOURCE_DIR}/swc/engine/EngineSensor.c
   ${PROJECT_SOURCE_DIR}/swc/engine/EngineMonitor.c
   ${ENGINE_GEN_FILES}
 )
-target_include_directories(demo_engine PRIVATE ${PROJECT_SOURCE_DIR}/rte ${ENGINE_GEN_DIR})
-target_compile_options(demo_engine PRIVATE -Wall -Wextra)
-set_target_properties(demo_engine PROPERTIES
+target_include_directories(engine_app PRIVATE ${ENGINE_GEN_DIR})
+target_link_libraries(engine_app PRIVATE rte_runtime)
+target_compile_options(engine_app PRIVATE -Wall -Wextra)
+set_target_properties(engine_app PROPERTIES
   C_STANDARD 99
   C_STANDARD_REQUIRED ON
   C_EXTENSIONS OFF
 )
+
+add_executable(demo_engine demo_engine_main.cpp $<TARGET_OBJECTS:engine_app>)
+target_link_libraries(demo_engine PRIVATE rte_glue)
+target_compile_options(demo_engine PRIVATE -Wall -Wextra)
+
+add_executable(test_engine_system test_engine_system.cpp $<TARGET_OBJECTS:engine_app>)
+target_link_libraries(test_engine_system PRIVATE rte_glue GTest::gtest_main)
+target_compile_options(test_engine_system PRIVATE -Wall -Wextra)
+include(GoogleTest)
+gtest_discover_tests(test_engine_system)

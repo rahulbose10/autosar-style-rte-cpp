@@ -77,7 +77,7 @@ add_custom_command(
   COMMENT "Generating the RTE for the queued-data fixture"
   VERBATIM
 )
-add_executable(queue_check queue/queue_main.c ${QUEUE_GEN_FILES})
+add_executable(queue_check queue/queue_main.c queue/queue_runnables.c ${QUEUE_GEN_FILES})
 target_include_directories(queue_check PRIVATE ${QUEUE_GEN_DIR})
 target_link_libraries(queue_check PRIVATE rte_runtime)
 target_compile_options(queue_check PRIVATE -Wall -Wextra)
@@ -107,7 +107,7 @@ add_custom_command(
   COMMENT "Generating the RTE for the client-server fixture"
   VERBATIM
 )
-add_executable(calc_check calc/calculator.c calc/client.c calc/calc_main.c ${CALC_GEN_FILES})
+add_executable(calc_check calc/calculator.c calc/client.c calc/calc_main.c calc/calc_no_os.c ${CALC_GEN_FILES})
 target_include_directories(calc_check PRIVATE ${CALC_GEN_DIR})
 target_link_libraries(calc_check PRIVATE rte_runtime)
 target_compile_options(calc_check PRIVATE -Wall -Wextra)

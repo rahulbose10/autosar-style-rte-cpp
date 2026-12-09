@@ -84,6 +84,8 @@ struct OsConfig {
     // that finds the resource taken waits for it. false exists only for the
     // priority inversion experiment.
     bool priority_ceiling = true;
+    // Called with every trace line as it is written, for live output. Optional.
+    std::function<void(const std::string&)> trace_sink;
 };
 
 // How preemption is produced. Printed with every trace.
@@ -98,6 +100,10 @@ public:
     // StartOS: alarms count from tick 0 and the scheduler runs every tick up
     // to end_tick. Calling it again continues from where it stopped.
     void run_until(std::uint32_t end_tick);
+
+    // ActivateTask, for code running inside a task, such as a generated
+    // Rte_Write activating the task of a DataReceivedEvent.
+    void activate_task(TaskRef task);
 
     std::uint32_t now() const { return now_; }
     const std::vector<std::string>& trace() const { return trace_; }
@@ -152,6 +158,7 @@ private:
     std::vector<std::uint32_t> ceilings_;
     std::vector<std::size_t> holders_;  // which task holds each resource, or kNone
     bool priority_ceiling_;
+    std::function<void(const std::string&)> trace_sink_;
     std::size_t current_ = kNone;       // the running task
     std::uint32_t now_ = 0;
     std::uint64_t next_order_ = 0;

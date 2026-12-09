@@ -100,3 +100,17 @@ same data element must give the same init value.
   and counted, not queued.
 - Resources use OSEK's immediate priority ceiling. Turning the ceiling off
   makes them plain locks, which exists only for the priority inversion test.
+
+## Task bodies and RTE events
+
+- A data received or init event is a pending flag in the generated RTE. The
+  task body runs the runnable only when its flag is set, then clears it.
+- A write activates the receiving event's task only when that task does not
+  already run a runnable that writes the data. Otherwise the task picks the
+  event up by itself, in the same activation if the event comes later in the
+  body, or in the next one.
+- A timing event's runnable runs on every activation of its task, also when
+  the task was activated for a data received or init event. Keep timing and
+  data events in separate tasks when that matters.
+- An event can be mapped to only one task.
+- Runnables take no simulated time. Each task body is one step for the OS.

@@ -10,7 +10,8 @@ const char* preemption_model() {
     return "modelled: virtual ticks, preemption only between ticks and between steps";
 }
 
-Os::Os(OsConfig config) : priority_ceiling_(config.priority_ceiling) {
+Os::Os(OsConfig config)
+    : priority_ceiling_(config.priority_ceiling), trace_sink_(std::move(config.trace_sink)) {
     const std::size_t task_count = config.tasks.size();
     const std::size_t resource_count = config.resources.size();
 
@@ -77,6 +78,9 @@ std::uint32_t Os::last_response(TaskRef task) const {
 
 void Os::log(const std::string& text) {
     trace_.push_back(std::to_string(now_) + " " + text);
+    if (trace_sink_) {
+        trace_sink_(trace_.back());
+    }
 }
 
 void Os::run_until(std::uint32_t end_tick) {
@@ -307,6 +311,14 @@ void Os::terminate(std::size_t task) {
     ++t.completed;
     t.last_response = now_ - t.activated_at;
     log(t.config.name + " terminates");
+}
+
+
+void Os::activate_task(TaskRef task) {
+    if (task.index >= tasks_.size()) {
+        throw std::invalid_argument("no task " + std::to_string(task.index));
+    }
+    activate(task.index);
 }
 
 }  // namespace rte::os

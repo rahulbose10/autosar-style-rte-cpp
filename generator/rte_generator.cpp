@@ -1,5 +1,6 @@
 #include "generator/rte_generator.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <iomanip>
 #include <map>
@@ -51,18 +52,32 @@ std::string c_literal(const InitValue& init, PrimitiveType type) {
     return type == PrimitiveType::Float32 ? text + "f" : text;
 }
 
+// True if the runnable sends this data element on this port.
+bool sends(const Runnable& r, PortId port, DataElementId element) {
+    for (const AccessPoint& ap : r.access_points) {
+        const auto* t = std::get_if<DataTarget>(&ap.target);
+        if (ap.role == AccessRole::Send && t != nullptr && t->port == port &&
+            t->data_element == element) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // One generated RTE function.
 //   Write and Read: last-is-best data, through buffers.
 //   Send and Receive: queued data, through queues.
 //   Call: a client-server call, as a direct call into the server runnable.
 struct Api {
-    std::string kind;                  // "Write", "Read", "Send", "Receive" or "Call"
-    std::string full_name;             // Rte_Write_EngineSensor_SpeedOut_EngineSpeed
-    std::string short_name;            // Rte_Write_SpeedOut_EngineSpeed
-    std::string params;                // parameter list, for example "uint16 data"
-    std::vector<std::string> targets;  // data: buffers or queues it touches
-    std::string server_symbol;         // Call only: the server runnable
-    std::string call_args;             // Call only: "a, b, result"
+    std::string kind;                     // "Write", "Read", "Send", "Receive" or "Call"
+    std::string full_name;                // Rte_Write_EngineSensor_SpeedOut_EngineSpeed
+    std::string short_name;               // Rte_Write_SpeedOut_EngineSpeed
+    std::string params;                   // parameter list, for example "uint16 data"
+    std::vector<std::string> targets;     // data: buffers or queues it touches
+    std::vector<std::string> flags;       // Write/Send: pending events it sets
+    std::vector<std::size_t> activations; // Write/Send: tasks it activates
+    std::string server_symbol;            // Call only: the server runnable
+    std::string call_args;                // Call only: "a, b, result"
     bool server_returns_status = false;
 };
 
@@ -96,6 +111,14 @@ struct Queue {
     std::uint32_t length;
 };
 
+// One mapped RTE event inside a task body.
+struct MappedEvent {
+    std::uint32_t position;
+    std::string label;   // Component.Event, for the comment
+    std::string symbol;  // the runnable to call
+    std::string flag;    // pending flag; empty for timing events, which run on every activation
+};
+
 class Generator {
 public:
     Generator(const SystemModel& model, const std::string& source) : m_(model), source_(source) {}
@@ -106,9 +129,10 @@ public:
             collect_errors(c);
             collect_servers(c);
         }
+        collect_tasks();
         // Reads first: they create the buffers and queues. Writes then look up
         // which receiver buffers or queues exist on the other end of their
-        // connectors. Calls need the servers collected above.
+        // connectors, and which events they must trigger.
         for (const ComponentType& c : m_.components) {
             collect_reads(c);
         }
@@ -161,6 +185,17 @@ private:
             check("runnable symbol", r.symbol);
             claim(r.symbol);
         }
+    }
+
+    // Tasks are numbered by their order in the mapping: that number is the
+    // index into Rte_TaskConfig.
+    std::size_t task_index(TaskId id, const std::string& where) const {
+        for (std::size_t i = 0; i < m_.mapping.tasks.size(); ++i) {
+            if (m_.mapping.tasks[i].id == id) {
+                return i;
+            }
+        }
+        fail(where + ": the task does not resolve; run the validator first");
     }
 
     // Client-server helpers
@@ -273,6 +308,78 @@ private:
         }
     }
 
+    // Task bodies: every mapped event, sorted by position within its task.
+    // Data received and init events get a pending flag.
+    void collect_tasks() {
+        const auto& tasks = m_.mapping.tasks;
+        task_events_.assign(tasks.size(), {});
+        for (const Task& t : tasks) {
+            if (!is_c_identifier(t.name)) {
+                fail("task name " + t.name + " is not a valid C identifier");
+            }
+            claim("Rte_Task_" + t.name);
+        }
+        for (const Alarm& a : m_.mapping.alarms) {
+            if (!is_c_identifier(a.name)) {
+                fail("alarm name " + a.name + " is not a valid C identifier");
+            }
+        }
+
+        std::set<std::string> declared;
+        for (const EventToTask& entry : m_.mapping.event_to_task) {
+            const ComponentType* comp = nullptr;
+            const RteEvent* event = nullptr;
+            for (const ComponentType& c : m_.components) {
+                if (const RteEvent* e = find_by_id(c.events, entry.event)) {
+                    comp = &c;
+                    event = e;
+                }
+            }
+            if (event == nullptr) {
+                fail("a mapping entry names event " + std::to_string(entry.event.value) +
+                     ", which does not exist; run the validator first");
+            }
+            const std::string where = comp->name + "." + event->name;
+            const std::size_t task = task_index(entry.task, where);
+            if (!event_task_.emplace(event->id.value, task).second) {
+                fail(where + ": an event mapped to more than one task is not generated");
+            }
+            const Runnable* r = find_by_id(comp->runnables, event->runnable);
+            if (r == nullptr) {
+                fail(where + ": the event's runnable does not resolve; run the validator first");
+            }
+            if (servers_.count(r->id.value) != 0) {
+                fail(where + ": runnable " + r->symbol +
+                     " is also a server, so it cannot be called from a task body");
+            }
+
+            MappedEvent mapped{entry.position, where, r->symbol, ""};
+            const bool init = std::holds_alternative<InitEvent>(event->kind);
+            if (init || std::holds_alternative<DataReceivedEvent>(event->kind)) {
+                if (!is_c_identifier(event->name)) {
+                    fail("event name " + event->name + " is not a valid C identifier");
+                }
+                mapped.flag = "Rte_Pending_" + comp->name + "_" + event->name;
+                claim(mapped.flag);
+                pending_flag_[event->id.value] = mapped.flag;
+                if (init) {
+                    init_flags_.insert(mapped.flag);
+                    init_tasks_.insert(task);
+                }
+            }
+            if (declared.insert(r->symbol).second) {
+                body_runnables_.push_back(r->symbol);
+            }
+            task_events_[task].push_back(mapped);
+        }
+        for (auto& events : task_events_) {
+            std::stable_sort(events.begin(), events.end(),
+                             [](const MappedEvent& a, const MappedEvent& b) {
+                                 return a.position < b.position;
+                             });
+        }
+    }
+
     // Sender-receiver helpers
 
     Target resolve(const ComponentType& c, const AccessPoint& ap) const {
@@ -295,8 +402,8 @@ private:
         return {port, de, *primitive};
     }
 
-    void add_data_api(const ComponentType& c, const std::string& kind, const Target& t,
-                      std::vector<std::string> targets) {
+    Api data_api(const ComponentType& c, const std::string& kind, const Target& t,
+                 std::vector<std::string> targets) const {
         const bool takes_value = kind == "Write" || kind == "Send";
         Api api;
         api.kind = kind;
@@ -304,6 +411,10 @@ private:
         api.short_name = short_api_name(kind, t.port->name, t.element->name);
         api.params = std::string(c_type(t.type)) + (takes_value ? " data" : "* data");
         api.targets = std::move(targets);
+        return api;
+    }
+
+    void push_api(const ComponentType& c, Api api) {
         claim(api.full_name);
         apis_[c.id.value].push_back(std::move(api));
     }
@@ -333,7 +444,7 @@ private:
         claim(buffer);
         buffer_names_.insert(buffer);
         buffers_.push_back({buffer, c_type(t.type), c_literal(t.element->init, t.type)});
-        add_data_api(c, "Read", t, {buffer});
+        push_api(c, data_api(c, "Read", t, {buffer}));
     }
 
     // Queued: one queue per receiving port and data element, sized by the
@@ -358,7 +469,59 @@ private:
         claim(storage);
         queue_names_.insert(queue);
         queues_.push_back({queue, storage, c_type(t.type), length});
-        add_data_api(c, "Receive", t, {queue});
+        push_api(c, data_api(c, "Receive", t, {queue}));
+    }
+
+    // The DataReceivedEvents a write of (c, port, element) triggers: one on
+    // each connected receiving port. Each gets its pending flag set. Its task
+    // is also activated, unless that task already runs a runnable of c that
+    // writes this data: then the task picks the event up by itself, in the same
+    // activation if the event comes later in the body, or in the next one.
+    void add_notifications(const ComponentType& c, const Port& port, const DataElement& element,
+                           Api& api) const {
+        std::set<std::size_t> writer_tasks;
+        for (const Runnable& r : c.runnables) {
+            if (!sends(r, port.id, element.id)) {
+                continue;
+            }
+            for (const RteEvent& e : c.events) {
+                if (e.runnable != r.id) {
+                    continue;
+                }
+                const auto it = event_task_.find(e.id.value);
+                if (it != event_task_.end()) {
+                    writer_tasks.insert(it->second);
+                }
+            }
+        }
+
+        for (const Connector& cn : m_.connectors) {
+            if (cn.provider.component != c.id || cn.provider.port != port.id) {
+                continue;
+            }
+            const ComponentType* rc = find_by_id(m_.components, cn.requester.component);
+            if (rc == nullptr) {
+                continue;
+            }
+            for (const RteEvent& e : rc->events) {
+                const auto* received = std::get_if<DataReceivedEvent>(&e.kind);
+                if (received == nullptr || received->port != cn.requester.port ||
+                    received->data_element != element.id) {
+                    continue;
+                }
+                const auto flag = pending_flag_.find(e.id.value);
+                if (flag == pending_flag_.end()) {
+                    continue;  // not mapped to a task
+                }
+                api.flags.push_back(flag->second);
+                const std::size_t task = event_task_.at(e.id.value);
+                if (writer_tasks.count(task) == 0 &&
+                    std::find(api.activations.begin(), api.activations.end(), task) ==
+                        api.activations.end()) {
+                    api.activations.push_back(task);
+                }
+            }
+        }
     }
 
     void collect_writes(const ComponentType& c) {
@@ -394,7 +557,9 @@ private:
                         targets.push_back(target);
                     }
                 }
-                add_data_api(c, kind, t, std::move(targets));
+                Api api = data_api(c, kind, t, std::move(targets));
+                add_notifications(c, *t.port, *t.element, api);
+                push_api(c, std::move(api));
             }
         }
     }
@@ -456,8 +621,7 @@ private:
                 api.server_symbol = server->symbol;
                 api.call_args = operation_args(op);
                 api.server_returns_status = server->returns_status;
-                claim(api.full_name);
-                apis_[c.id.value].push_back(std::move(api));
+                push_api(c, std::move(api));
             }
         }
     }
@@ -519,7 +683,17 @@ private:
         return {file, w.text()};
     }
 
-    static void emit_body(CodeWriter& w, const Api& api) {
+    void emit_notifications(CodeWriter& w, const Api& api) const {
+        for (const std::string& flag : api.flags) {
+            w.line(flag + " = TRUE;");
+        }
+        for (std::size_t task : api.activations) {
+            w.line("Rte_ActivateTask(" + std::to_string(task) + "u); /* " +
+                   m_.mapping.tasks[task].name + " */");
+        }
+    }
+
+    void emit_body(CodeWriter& w, const Api& api) const {
         if (api.kind == "Write") {
             if (api.targets.empty()) {
                 w.line("(void)data; /* no connected receiver reads this */");
@@ -527,6 +701,7 @@ private:
             for (const std::string& buffer : api.targets) {
                 w.line(buffer + " = data;");
             }
+            emit_notifications(w, api);
             w.line("return RTE_E_OK;");
         } else if (api.kind == "Read") {
             w.line("*data = " + api.targets[0] + ";");
@@ -534,6 +709,7 @@ private:
         } else if (api.kind == "Send") {
             if (api.targets.empty()) {
                 w.line("(void)data; /* no connected receiver reads this */");
+                emit_notifications(w, api);
                 w.line("return RTE_E_OK;");
                 return;
             }
@@ -544,6 +720,7 @@ private:
                 w.line("result = RTE_E_LIMIT; /* this receiver's queue is full */");
                 w.close_block();
             }
+            emit_notifications(w, api);
             w.line("return result;");
         } else if (api.kind == "Receive") {
             w.line("return Rte_QueuePop(&" + api.targets[0] + ", data);");
@@ -558,10 +735,78 @@ private:
         }
     }
 
+    void emit_tasks(CodeWriter& w) const {
+        const auto& tasks = m_.mapping.tasks;
+        if (!tasks.empty()) {
+            w.line("/* Task bodies, from the event-to-task mapping in position order. A timing");
+            w.line("   event's runnable runs on every activation of its task; a data received");
+            w.line("   or init event's runnable runs only when that event is pending. */");
+            for (std::size_t i = 0; i < tasks.size(); ++i) {
+                w.line("void Rte_Task_" + tasks[i].name + "(void)");
+                w.open_block();
+                if (task_events_[i].empty()) {
+                    w.line("/* no RTE events are mapped to this task */");
+                }
+                for (const MappedEvent& mapped : task_events_[i]) {
+                    if (mapped.flag.empty()) {
+                        w.line(mapped.symbol + "(); /* " + mapped.label + " */");
+                        continue;
+                    }
+                    w.line("if (" + mapped.flag + " != FALSE) /* " + mapped.label + " */");
+                    w.open_block();
+                    w.line(mapped.flag + " = FALSE;");
+                    w.line(mapped.symbol + "();");
+                    w.close_block();
+                }
+                w.close_block();
+                w.blank();
+            }
+        }
+
+        w.line("/* Task and alarm tables for the OS. C has no empty arrays, so an empty");
+        w.line("   table still has one unused entry, and its count is 0. */");
+        w.line("const Rte_TaskConfigType Rte_TaskConfig[] = {");
+        for (const Task& t : tasks) {
+            w.line("    { \"" + t.name + "\", " + std::to_string(t.priority) + "u, " +
+                   (t.type == TaskType::Extended ? "TRUE" : "FALSE") + ", Rte_Task_" + t.name + " },");
+        }
+        if (tasks.empty()) {
+            w.line("    { \"\", 0u, FALSE, (Rte_TaskBodyType)0 },");
+        }
+        w.line("};");
+        w.line("const uint32 Rte_TaskCount = " + std::to_string(tasks.size()) + "u;");
+        w.blank();
+
+        const auto& alarms = m_.mapping.alarms;
+        w.line("const Rte_AlarmConfigType Rte_AlarmConfig[] = {");
+        for (const Alarm& a : alarms) {
+            w.line("    { \"" + a.name + "\", " + std::to_string(task_index(a.task, "alarm " + a.name)) +
+                   "u, " + std::to_string(a.offset_ms) + "u, " + std::to_string(a.cycle_ms) + "u },");
+        }
+        if (alarms.empty()) {
+            w.line("    { \"\", 0u, 0u, 0u },");
+        }
+        w.line("};");
+        w.line("const uint32 Rte_AlarmCount = " + std::to_string(alarms.size()) + "u;");
+        w.blank();
+
+        w.line("/* StartOS calls this once. It activates the task of every InitEvent. */");
+        w.line("void Rte_Start(void)");
+        w.open_block();
+        if (init_tasks_.empty()) {
+            w.line("/* no InitEvents */");
+        }
+        for (std::size_t i : init_tasks_) {
+            w.line("Rte_ActivateTask(" + std::to_string(i) + "u); /* " + tasks[i].name + " */");
+        }
+        w.close_block();
+    }
+
     GeneratedFile source() const {
         CodeWriter w;
         banner(w);
         w.line("#include \"Rte.h\"");
+        w.line("#include \"Rte_OsConfig.h\"");
         if (!queues_.empty()) {
             w.line("#include \"Rte_Queue.h\"");
         }
@@ -588,10 +833,28 @@ private:
             w.blank();
         }
 
+        if (!pending_flag_.empty()) {
+            w.line("/* Pending data received and init events. A write sets the flag, and the");
+            w.line("   task body runs the runnable and clears it. Init events start pending. */");
+            for (const auto& entry : pending_flag_) {
+                const bool init = init_flags_.count(entry.second) != 0;
+                w.line("static boolean " + entry.second + " = " + (init ? "TRUE" : "FALSE") + ";");
+            }
+            w.blank();
+        }
+
         if (!servers_.empty()) {
             w.line("/* Server runnables, called directly by Rte_Call in the caller's task. */");
             for (const auto& entry : servers_) {
                 w.line(server_prototype(entry.second) + ";");
+            }
+            w.blank();
+        }
+
+        if (!body_runnables_.empty()) {
+            w.line("/* Runnables called from the task bodies. */");
+            for (const std::string& symbol : body_runnables_) {
+                w.line("void " + symbol + "(void);");
             }
             w.blank();
         }
@@ -611,14 +874,22 @@ private:
                 w.blank();
             }
         }
+
+        emit_tasks(w);
         return {"Rte.c", w.text()};
     }
 
     const SystemModel& m_;
     std::string source_;
-    std::map<std::uint32_t, std::vector<Api>> apis_;            // by component id
+    std::map<std::uint32_t, std::vector<Api>> apis_;                   // by component id
     std::map<std::uint32_t, std::vector<std::string>> error_defines_;  // by component id
-    std::map<std::uint32_t, Server> servers_;                   // by runnable id
+    std::map<std::uint32_t, Server> servers_;                          // by runnable id
+    std::vector<std::vector<MappedEvent>> task_events_;                // by task index
+    std::map<std::uint32_t, std::size_t> event_task_;                  // event id -> task index
+    std::map<std::uint32_t, std::string> pending_flag_;                // event id -> flag name
+    std::set<std::string> init_flags_;
+    std::set<std::size_t> init_tasks_;
+    std::vector<std::string> body_runnables_;
     std::vector<Buffer> buffers_;
     std::vector<Queue> queues_;
     std::set<std::string> buffer_names_;
