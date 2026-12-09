@@ -57,3 +57,33 @@ set_target_properties(twins_check PROPERTIES
   C_EXTENSIONS OFF
 )
 add_test(NAME Generator.TwinsRunEndToEnd COMMAND twins_check)
+
+# The queued-data fixture: generated, compiled with the hand-written queue,
+# and run as the BUILD 5 queue test.
+set(QUEUE_GEN_DIR ${CMAKE_BINARY_DIR}/generated/queue)
+set(QUEUE_GEN_FILES
+  ${QUEUE_GEN_DIR}/Rte_Keypad.h
+  ${QUEUE_GEN_DIR}/Rte_Display.h
+  ${QUEUE_GEN_DIR}/Rte.c
+)
+add_custom_command(
+  OUTPUT ${QUEUE_GEN_FILES}
+  COMMAND rte_generator tests/data/queue.arxml -o ${QUEUE_GEN_DIR}
+  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+  DEPENDS
+    rte_generator
+    ${PROJECT_SOURCE_DIR}/tests/data/queue.arxml
+    ${PROJECT_SOURCE_DIR}/tests/data/queue_mapping.xml
+  COMMENT "Generating the RTE for the queued-data fixture"
+  VERBATIM
+)
+add_executable(queue_check queue/queue_main.c ${QUEUE_GEN_FILES})
+target_include_directories(queue_check PRIVATE ${QUEUE_GEN_DIR})
+target_link_libraries(queue_check PRIVATE rte_runtime)
+target_compile_options(queue_check PRIVATE -Wall -Wextra)
+set_target_properties(queue_check PROPERTIES
+  C_STANDARD 99
+  C_STANDARD_REQUIRED ON
+  C_EXTENSIONS OFF
+)
+add_test(NAME Generator.QueueSemantics COMMAND queue_check)

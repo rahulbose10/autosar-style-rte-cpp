@@ -97,3 +97,36 @@ TEST(Generator, RejectsNamesThatAreNotCIdentifiers) {
             << e.what();
     }
 }
+
+TEST(Generator, QueuedDataUsesSendAndReceive) {
+    const model::SystemModel model = parser::load_system(
+        kSource + "/tests/data/queue.arxml", kSource + "/tests/data/queue_mapping.xml");
+    const auto files = generator::generate(model, "tests/data/queue.arxml");
+
+    const auto* rte_c = find_file(files, "Rte.c");
+    const auto* keypad = find_file(files, "Rte_Keypad.h");
+    const auto* display = find_file(files, "Rte_Display.h");
+    ASSERT_NE(rte_c, nullptr);
+    ASSERT_NE(keypad, nullptr);
+    ASSERT_NE(display, nullptr);
+
+    EXPECT_TRUE(contains(keypad->content,
+                         "#define Rte_Send_KeyOut_KeyPress Rte_Send_Keypad_KeyOut_KeyPress"));
+    EXPECT_TRUE(contains(display->content,
+                         "#define Rte_Receive_KeyIn_KeyPress Rte_Receive_Display_KeyIn_KeyPress"));
+    EXPECT_TRUE(contains(rte_c->content,
+                         "static uint8 Rte_QStore_Display_KeyIn_KeyPress[8u * sizeof(uint8)];"));
+    EXPECT_FALSE(contains(rte_c->content, "Rte_Buf_"));  // queued data has no last-is-best buffer
+}
+
+TEST(Generator, QueuedReceiverNeedsQueueLength) {
+    model::SystemModel m = parser::load_system(
+        kSource + "/tests/data/queue.arxml", kSource + "/tests/data/queue_mapping.xml");
+    m.components[1].ports[0].queue_specs.clear();  // Display.KeyIn loses its QUEUE-LENGTH
+    try {
+        generator::generate(m, "test");
+        FAIL() << "expected a GenerateError";
+    } catch (const generator::GenerateError& e) {
+        EXPECT_TRUE(contains(e.what(), "queued data needs a QUEUE-LENGTH")) << e.what();
+    }
+}

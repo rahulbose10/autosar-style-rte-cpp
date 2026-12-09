@@ -69,3 +69,11 @@ same data element must give the same init value.
   sections. Generated functions use plain C declarations.
 - Rte_Read always returns RTE_E_OK. A port with no connector reads its init
   value. A real RTE has more return codes for such cases.
+
+## Queued data
+
+- When several receivers are connected, Rte_Send pushes to every queue and
+  returns RTE_E_LIMIT if any of them was full. The other receivers still get
+  the value.
+- Queues are not protected against concurrent access yet. Everything runs on
+  one thread until the OS layer exists.

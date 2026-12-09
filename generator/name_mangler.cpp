@@ -58,4 +58,15 @@ std::string include_guard(const std::string& file_name) {
     return guard;
 }
 
+
+std::string queue_name(const std::string& component, const std::string& port,
+                       const std::string& element) {
+    return "Rte_Queue_" + component + "_" + port + "_" + element;
+}
+
+std::string queue_storage_name(const std::string& component, const std::string& port,
+                               const std::string& element) {
+    return "Rte_QStore_" + component + "_" + port + "_" + element;
+}
+
 }  // namespace rte::generator
